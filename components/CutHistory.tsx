@@ -1,7 +1,7 @@
 "use client"
 import {useCallback,useEffect,useState} from 'react'
 import {api} from '@/lib/client/api'
-import {cutDuration,cutStatusLabel} from '@/lib/cuts'
+import {cutDuration,cutPage,cutStatusLabel} from '@/lib/cuts'
 import type {CutRecord} from '@/lib/types'
 
 const BADGE={running:'badge-in-progress',finished:'badge-completed',stopped:'badge-pending',failed:'badge-pending'} as const
@@ -10,12 +10,17 @@ const BADGE={running:'badge-in-progress',finished:'badge-completed',stopped:'bad
 export default function CutHistory({version,activeId}:{version:number;activeId:string|null}){
   const [cuts,setCuts]=useState<CutRecord[]|null>(null)
   const [error,setError]=useState('')
+  const [page,setPage]=useState(1)
 
   const load=useCallback(async()=>{
     try{ setCuts((await api<{cuts:CutRecord[]}>('/cuts')).cuts); setError('') }
     catch(e){ setError(e instanceof Error?e.message:'Cut history unavailable') }
   },[])
   useEffect(()=>{ void load() },[load,version])
+  // A cut that just started is on the first page.
+  useEffect(()=>{ if(activeId) setPage(1) },[activeId])
+
+  const shown=cutPage(cuts??[],page)
 
   return <section className="card" aria-labelledby="cut-history-title">
     <div className="card-header" style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}>
@@ -26,10 +31,11 @@ export default function CutHistory({version,activeId}:{version:number;activeId:s
       {error?<p role="alert">Cut history could not be loaded: {error}</p>:null}
       {!cuts&&!error?<p role="status">Loading cut history…</p>:null}
       {cuts&&!cuts.length?<p>No cuts yet. Each cut you start from this page is listed here.</p>:null}
-      {cuts?.length?<div style={{overflowX:'auto'}}>
+      {cuts?.length?<>
+      <div className="cut-history-scroll" role="region" aria-labelledby="cut-history-title" tabIndex={0}>
         <table className="table">
           <thead><tr><th>Started</th><th>Pattern</th><th>Size</th><th>Cut length</th><th>Speed</th><th>Time</th><th>Result</th></tr></thead>
-          <tbody>{cuts.map(cut=>(
+          <tbody>{shown.rows.map(cut=>(
             <tr key={cut.id}>
               <td style={{whiteSpace:'nowrap'}}>{new Date(cut.startedAt).toLocaleString('en-PH',{dateStyle:'medium',timeStyle:'short'})}</td>
               <td style={{overflowWrap:'anywhere',minWidth:140}}>{cut.name}</td>
@@ -41,7 +47,15 @@ export default function CutHistory({version,activeId}:{version:number;activeId:s
             </tr>
           ))}</tbody>
         </table>
-      </div>:null}
+      </div>
+      <nav className="cut-history-pages" aria-label="Cut history pages">
+        <span role="status">{shown.first}–{shown.last} of {cuts.length} · Page {shown.page} of {shown.pages}</span>
+        <div className="actions">
+          <button className="btn btn-secondary" type="button" disabled={shown.page<=1} onClick={()=>setPage(shown.page-1)}>Previous</button>
+          <button className="btn btn-secondary" type="button" disabled={shown.page>=shown.pages} onClick={()=>setPage(shown.page+1)}>Next</button>
+        </div>
+      </nav>
+      </>:null}
     </div>
   </section>
 }

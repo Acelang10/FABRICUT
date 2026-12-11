@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto'
 import {createHandler} from '../lib/server/api'
 import {createMemoryStore} from '../lib/server/store'
 import {signSession} from '../lib/auth/session'
-import {cutDuration,cutOutcome,cutStatusLabel} from '../lib/cuts'
+import {cutDuration,cutOutcome,cutPage,cutStatusLabel} from '../lib/cuts'
 import {jobStoredDone} from '../lib/client/stepper-serial.mjs'
 import type {CutRecord} from '../lib/types'
 
@@ -65,4 +65,13 @@ test('waiting for a cut ends when the board aborts partway, but not while it run
   const st=(x:object)=>({state:'idle',job_total_lines:40,job_file_line:10,job_reason:'',...x}) as never
   assert.equal(jobStoredDone(st({job:'aborted',job_reason:'soft_limit'})),true)
   assert.equal(jobStoredDone(st({job:'running'})),false)
+})
+
+test('cut history shows 10 cuts per page',()=>{
+  const cuts=Array.from({length:23},(_,i)=>i+1)
+  assert.deepEqual(cutPage(cuts,1),{rows:cuts.slice(0,10),page:1,pages:3,first:1,last:10})
+  assert.deepEqual(cutPage(cuts,3),{rows:[21,22,23],page:3,pages:3,first:21,last:23})
+  assert.equal(cutPage(cuts,9).page,3)
+  assert.equal(cutPage(cuts.slice(0,10),1).pages,1)
+  assert.deepEqual(cutPage([],1),{rows:[],page:1,pages:1,first:0,last:0})
 })

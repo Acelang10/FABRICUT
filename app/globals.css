@@ -2482,3 +2482,9 @@ a.atelier-user-item{display:block;text-decoration:none;box-sizing:border-box}
   .fabric-picks,.color-picks{grid-template-columns:1fr}
   .modal-dialog,.modal-dialog-wide{width:min(100%,96vw);max-height:92vh}
 }
+
+/* Cut history: same height on every page, so the buttons stay in place. */
+.cut-history-scroll{height:650px;overflow:auto;border:1px solid var(--gray-200);border-radius:8px}
+.cut-history-scroll .table{margin-top:0}
+.cut-history-scroll thead th{position:sticky;top:0;z-index:1}
+.cut-history-pages{display:flex;justify-content:space-between;align-items:center;gap:.7rem;flex-wrap:wrap;margin-top:1rem}

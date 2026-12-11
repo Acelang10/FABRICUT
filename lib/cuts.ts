@@ -31,3 +31,14 @@ export function cutDuration(cut:Pick<CutRecord,'startedAt'|'endedAt'>){
   const h=Math.floor(seconds/3600), m=Math.floor((seconds%3600)/60), s=seconds%60
   return h?`${h} h ${m} min`:m?`${m} min ${s} s`:`${s} s`
 }
+
+export const CUTS_PER_PAGE=10
+
+/** One page of the history. A page past the end shows the last page. */
+export function cutPage<T>(cuts:T[],page:number){
+  const pages=Math.max(1,Math.ceil(cuts.length/CUTS_PER_PAGE))
+  const current=Math.min(Math.max(1,page),pages)
+  const start=(current-1)*CUTS_PER_PAGE
+  const rows=cuts.slice(start,start+CUTS_PER_PAGE)
+  return {rows,page:current,pages,first:rows.length?start+1:0,last:start+rows.length}
+}
