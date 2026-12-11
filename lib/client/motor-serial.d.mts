@@ -44,6 +44,7 @@ export interface SerialPortLike {
 }
 export function decodeStatus(line: string): StepperStatus
 export function assertLaserGcodeLine(verb: string): void
+export function jobStoredDone(status: StepperStatus | null): boolean
 export class StepperSerialClient {
   constructor(onStatus?: (status: StepperStatus) => void, onError?: (error: Error) => void)
   readonly ready: boolean

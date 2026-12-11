@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import type {DocumentData,Firestore} from 'firebase-admin/firestore'
 import type {DocumentReference,DocumentSnapshot,Transaction} from 'firebase-admin/firestore'
-import type {ChosenFabric,FabricUse,OrderItem,OrderStatus,Product,ProductColor,ShopNotification,ShopOrder,ShopProduct,UserProfile} from '../types'
+import type {ChosenFabric,CutRecord,FabricUse,OrderItem,OrderStatus,Product,ProductColor,ShopNotification,ShopOrder,ShopProduct,UserProfile} from '../types'
 import {StoreError,emptyProfile,mergeQty,moveLineProgress,orderLines,type NotificationInput,type PlaceOrderInput,type ProductInput,type ShopProductInput,type ShopStore} from './store'
 import {inventoryUsage,productUsage,round2} from '../fabrics'
 import {PRODUCTION_STAGES,withGarmentDefaults,type ProductionStage} from '../clothing'
@@ -217,6 +217,7 @@ export function createFirestoreStore(db:Firestore=adminFirestore()):ShopStore{
   }
   const notifications=db.collection('notifications')
   const profiles=db.collection('profiles')
+  const cuts=db.collection('cuts')
 
   return {
     async listProducts(){
@@ -432,6 +433,20 @@ export function createFirestoreStore(db:Firestore=adminFirestore()):ShopStore{
       await ref.set({...clean,updatedAt},{merge:true})
       const snap=await ref.get()
       return profileFrom(id,snap.data())
+    },
+    async listCuts(limit){
+      const snap=await cuts.orderBy('startedAt','desc').limit(limit).get()
+      return snap.docs.map(doc=>({...doc.data(),id:doc.id}) as CutRecord)
+    },
+    async saveCut(cut){
+      const ref=cuts.doc(cut.id)
+      const {id,...fields}=cut
+      return db.runTransaction(async tx=>{
+        const saved=await tx.get(ref)
+        if(cut.status==='running'&&saved.exists&&saved.data()?.status!=='running') return {...saved.data(),id} as CutRecord
+        tx.set(ref,fields)
+        return cut
+      })
     },
   }
 }

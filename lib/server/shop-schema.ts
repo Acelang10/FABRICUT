@@ -1,5 +1,5 @@
 import {z} from 'zod'
-import {ORDER_STATUSES,SHOP_PRODUCT_STATUSES} from '../types'
+import {CUT_STATUSES,ORDER_STATUSES,SHOP_PRODUCT_STATUSES} from '../types'
 import {PRODUCTION_STAGES} from '../clothing'
 
 const text = z.string().trim().min(1).max(200)
@@ -122,4 +122,21 @@ export const uploadSignSchema = z.object({kind: z.enum(['inventory','products','
 export const uploadConfirmSchema = z.object({
   kind: z.enum(['inventory','products','avatars','test']),
   publicId: z.string().trim().min(1).max(300).regex(/^[A-Za-z0-9_\/-]+$/),
+}).strict()
+
+const mm = z.number().finite().min(0).max(1_000_000)
+const lineCount = z.number().int().min(0).max(1_000_000)
+export const cutIdSchema = z.uuid()
+export const cutSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  widthMm: mm,
+  heightMm: mm,
+  lengthMm: mm,
+  feed: z.number().finite().min(1).max(100_000),
+  lines: lineCount,
+  linesDone: lineCount,
+  status: z.enum(CUT_STATUSES),
+  reason: z.string().trim().max(48),
+  startedAt: z.iso.datetime(),
+  endedAt: z.union([z.literal(''), z.iso.datetime()]),
 }).strict()

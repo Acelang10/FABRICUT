@@ -1,6 +1,9 @@
 "use client"
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {api,privateImage} from '@/lib/client/api'
+import {cutOutcome} from '@/lib/cuts'
+import type {CutRecord} from '@/lib/types'
+import CutHistory from './CutHistory'
 import type {StepperSerialClient,StepperStatus} from '@/lib/client/motor-serial.mjs'
 import {
   defaultFitOptions,fitToWork,svgToPolylines,
@@ -45,6 +48,10 @@ export default function PatternPlotter({serial,feed}:{serial:SharedSerial;feed:n
   const [busy,setBusy]=useState(false)
   const [savedName,setSavedName]=useState<string|null>(null)
   const [safetyAck,setSafetyAck]=useState(false)
+  const [patternName,setPatternName]=useState('')
+  const [cutId,setCutId]=useState<string|null>(null)
+  const [historyVersion,setHistoryVersion]=useState(0)
+  const [historyError,setHistoryError]=useState('')
   const [artwork,setArtwork]=useState<'svg'|'sample'|'image'|null>(null)
 
   const limitKey=serial.packet?.soft_limit===true
@@ -117,6 +124,7 @@ export default function PatternPlotter({serial,feed}:{serial:SharedSerial;feed:n
         const text=await file.text()
         setRaw(svgToPolylines(text))
         setArtwork('svg')
+        setPatternName(file.name)
         setNotice(`SVG loaded: ${file.name}`)
       } else if(/\.(png|jpe?g|webp)$/i.test(lower) || file.type.startsWith('image/')){
         const bitmap=await createImageBitmap(file)
@@ -133,6 +141,7 @@ export default function PatternPlotter({serial,feed}:{serial:SharedSerial;feed:n
         if(!polys.length) throw new Error('No contours found — try adjusting threshold')
         setRaw(polys)
         setArtwork('image')
+        setPatternName(file.name)
         setNotice(`Raster traced: ${file.name} (${polys.length} contours)`)
       } else throw new Error('Use SVG, PNG, or JPG')
 
@@ -167,10 +176,19 @@ export default function PatternPlotter({serial,feed}:{serial:SharedSerial;feed:n
       })
       setRaw(svgToPolylines(text))
       setArtwork('sample')
+      setPatternName('Sample pattern')
       setNotice('Sample SVG loaded. Adjust its width and length below.')
     }catch(e){
       setRaw([]); setArtwork(null); setError(e instanceof Error?e.message:String(e)); setNotice('Load failed')
     }finally{ setBusy(false) }
+  }
+
+  // The history must never hold up or stop a cut, so a failed save is only reported.
+  async function saveCut(cut:CutRecord){
+    const {id,...fields}=cut
+    try{ await api(`/cuts/${id}`,'PUT',fields); setHistoryError('') }
+    catch(e){ setHistoryError(`This cut was not saved to the history: ${e instanceof Error?e.message:String(e)}`) }
+    setHistoryVersion(v=>v+1)
   }
 
   async function startStream(){
@@ -191,20 +209,35 @@ export default function PatternPlotter({serial,feed}:{serial:SharedSerial;feed:n
         ? {x0:fit.workX0,x1:fit.workX1,y0:fit.workY0,y1:fit.workY1}
         : null
       const lines=polylinesToGcode(fitted,{feed,from,limit})
+      const path=pathStats(fitted,feed)
       setNotice('Uploading G-code to the cutter. Cutting starts only after the upload succeeds.')
       await c.uploadAndRun(lines,{onProgress:(p)=>{
         if(p.phase==='upload' && p.total) setProgress(Math.round((p.index/p.total)*100))
       }})
       started=true
       setProgress(0)
+      const cut:CutRecord={
+        id:crypto.randomUUID(),name:patternName.trim().slice(0,200)||'Untitled pattern',
+        widthMm:path.bounds.maxX-path.bounds.minX,heightMm:path.bounds.maxY-path.bounds.minY,
+        lengthMm:path.lengthMm,feed,lines:lines.length,linesDone:0,
+        status:'running',reason:'',startedAt:new Date().toISOString(),endedAt:'',
+      }
+      setCutId(cut.id)
+      const startSaved=saveCut(cut)
       setNotice('Cut is running on the machine. A link glitch will not stop it. It runs until the file ends.')
-      await c.waitUntilJobDone((st)=>{
+      const last=await c.waitUntilJobDone((st)=>{
         const total=Number(st?.job_total_lines)||lines.length
         const line=Number(st?.job_file_line)||0
         if(total) setProgress(Math.min(100,Math.round((line/total)*100)))
       })
-      setProgress(100)
-      setNotice('Pattern cut finished.')
+      const endedAt=new Date().toISOString()
+      const outcome=cutOutcome(last)
+      if(outcome.status==='finished') setProgress(100)
+      setNotice(outcome.status==='finished'?'Pattern cut finished.'
+        :outcome.status==='stopped'?'Cut stopped before the end.'
+        :`The machine ended the cut early (${outcome.reason.replaceAll('_',' ')}). The laser is off.`)
+      setCutId(null)
+      void startSaved.then(()=>saveCut({...cut,...outcome,endedAt}))
     }catch(e){
       if(!started) setNotice(e instanceof Error?e.message:String(e))
     }finally{
@@ -222,7 +255,7 @@ export default function PatternPlotter({serial,feed}:{serial:SharedSerial;feed:n
   const canvasW=445
   const canvasH=Math.max(160,Math.round(canvasW*spanY/Math.max(spanX,1)))
 
-  return <section className="card" aria-labelledby="pattern-title">
+  return <><section className="card" aria-labelledby="pattern-title">
     <h2 id="pattern-title">Pattern → laser toolpath → G-code</h2>
     <p className="notice">SVG paths preferred. Raster PNG/JPG uses client-side threshold + marching-squares outlines (not CAD-quality). No laser kerf offset. The whole G-code file is uploaded first. Cutting starts only after that upload succeeds, and a USB glitch does not stop it. G-code turns the laser OFF (M5) before every travel move and ON (M3) only for cutting moves. After the pattern, the head travels back to the start with the laser off. The relay has a small switching delay, so expect small burn spots where paths start/end, and there is no laser power control. Only approved owner/staff can send a file to the machine.</p>
     <p className="notice" role="alert" style={{background:'#fde8e8',border:'2px solid #b52035',color:'#5c0b16',padding:'0.6rem',borderRadius:8}}><strong>⚠ Laser cutting:</strong> wear laser safety goggles rated for the laser wavelength, never leave a running cut unattended (fabric can catch fire), keep an extinguisher and the laser power switch within reach, and ventilate the smoke.</p>
@@ -267,6 +300,7 @@ export default function PatternPlotter({serial,feed}:{serial:SharedSerial;feed:n
         {stats?<p>Laser cut ~{stats.lengthMm.toFixed(1)} mm · travel ~{stats.travelMm.toFixed(1)} mm · est. {(stats.estimateMin).toFixed(1)} min @ {feed} mm/min</p>:null}
         {error?<p role="alert">{error}</p>:null}
         <p>{gcode.length} G-code lines · {notice}</p>
+        {historyError?<p role="alert">{historyError}</p>:null}
         <progress max={100} value={progress}/>
         <label><input type="checkbox" checked={safetyAck} disabled={streaming} onChange={e=>setSafetyAck(e.target.checked)}/> I am wearing laser goggles and will supervise the cut</label>
         <div className="actions">
@@ -278,4 +312,6 @@ export default function PatternPlotter({serial,feed}:{serial:SharedSerial;feed:n
       </div>
     </div>
   </section>
+  <CutHistory version={historyVersion} activeId={cutId}/>
+  </>
 }

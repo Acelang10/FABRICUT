@@ -4,7 +4,7 @@ import {mkdir,writeFile,readFile,realpath} from 'node:fs/promises'
 import {ZodError} from 'zod'
 import {firebaseConfig} from './config'
 import {bearer,verifiedIdentity,verifyToken,type Identity} from './identity'
-import {lineProgressSchema,markNotificationsReadSchema,placeOrderSchema,productInputSchema,productUpdateSchema,profileUpdateSchema,shopProductInputSchema,shopProductUpdateSchema,updateOrderSchema,uploadConfirmSchema,uploadSignSchema} from './shop-schema'
+import {cutIdSchema,cutSchema,lineProgressSchema,markNotificationsReadSchema,placeOrderSchema,productInputSchema,productUpdateSchema,profileUpdateSchema,shopProductInputSchema,shopProductUpdateSchema,updateOrderSchema,uploadConfirmSchema,uploadSignSchema} from './shop-schema'
 import {StoreError,buildReports,shopStore,type ShopStore} from './store'
 import {announceLineProgress,announceAdminOrderUpdate,announceLowStock,announceOrderCancelledByCustomer,announceOrderPlaced,lowStockThreshold} from './notifications'
 import type {AppUser,FabricUse} from '../types'
@@ -274,6 +274,17 @@ export function createHandler(deps:Dependencies={}){
       if(segments[0]==='patterns'&&!segments[1]&&method==='POST'){
         if(user.role!=='admin') return json({error:'Admin access required'},403)
         return upload(req,deps.uploadsDirectory)
+      }
+
+      // Laser cut history: admin only. PUT is repeatable: once when the cut starts, again when it ends.
+      if(segments[0]==='cuts'){
+        if(user.role!=='admin') return json({error:'Admin access required'},403)
+        if(method==='GET'&&segments.length===1) return json({cuts:await store().listCuts(100)})
+        if(method==='PUT'&&segments.length===2){
+          const id=cutIdSchema.parse(segments[1])
+          return json(await store().saveCut({...cutSchema.parse(await parseBody(req)),id}))
+        }
+        return json({error:'Method not allowed'},405)
       }
 
       // In-stock, visible inventory fabrics for the customer order modal (name, photo, remaining stock only).

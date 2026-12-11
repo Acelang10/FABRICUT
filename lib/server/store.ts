@@ -1,7 +1,7 @@
 import {mkdir,readFile,rename,writeFile} from 'node:fs/promises'
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
-import type {NotificationType,OrderItem,OrderLineKind,OrderStatus,Product,ShopNotification,ShopOrder,ShopProduct,UserProfile} from '../types'
+import type {CutRecord,NotificationType,OrderItem,OrderLineKind,OrderStatus,Product,ShopNotification,ShopOrder,ShopProduct,UserProfile} from '../types'
 import {inventoryUsage,productUsage,round2} from '../fabrics'
 import {canMoveStage,withGarmentDefaults,type GarmentFields,type ProductionStage} from '../clothing'
 import {LOW_STOCK_THRESHOLD} from '../types'
@@ -61,6 +61,10 @@ export interface ShopStore {
   /** Profile by owner key ('admin' or the customer uid). Never null: unsaved = empty profile. */
   getProfile(id:string):Promise<UserProfile>
   saveProfile(id:string,patch:ProfilePatch):Promise<UserProfile>
+  /** Newest first. */
+  listCuts(limit:number):Promise<CutRecord[]>
+  /** Creates or replaces by id. A cut that already has a result is never set back to running. */
+  saveCut(cut:CutRecord):Promise<CutRecord>
 }
 
 export interface NotificationInput {
@@ -77,7 +81,7 @@ export class StoreError extends Error {
 }
 
 /** products = admin inventory (raw materials); shopProducts = sellable products. */
-interface DataFile {products:Product[];shopProducts:ShopProduct[];orders:ShopOrder[];notifications:ShopNotification[];profiles:UserProfile[]}
+interface DataFile {products:Product[];shopProducts:ShopProduct[];orders:ShopOrder[];notifications:ShopNotification[];profiles:UserProfile[];cuts:CutRecord[]}
 
 type OrderRequestItem={productId:string;qty:number;kind?:OrderLineKind;size?:string;style?:string;color?:string;fabricId?:string}
 export function mergeQty(items:OrderRequestItem[]){
@@ -269,7 +273,7 @@ function restoreStock(data:DataFile,order:ShopOrder){
 }
 
 export function createMemoryStore(seed?:Partial<DataFile>):ShopStore{
-  const data:DataFile={products:[...(seed?.products||[])],shopProducts:[...(seed?.shopProducts||[])],orders:[...(seed?.orders||[])],notifications:[...(seed?.notifications||[])],profiles:[...(seed?.profiles||[])]}
+  const data:DataFile={products:[...(seed?.products||[])],shopProducts:[...(seed?.shopProducts||[])],orders:[...(seed?.orders||[])],notifications:[...(seed?.notifications||[])],profiles:[...(seed?.profiles||[])],cuts:[...(seed?.cuts||[])]}
   return implementation(()=>Promise.resolve(data), async next=>{ Object.assign(data,next) })
 }
 
@@ -440,6 +444,17 @@ function implementation(load:()=>Promise<DataFile>, persist:(data:DataFile)=>Pro
       await persist(data)
       return {...profile}
     })},
+    listCuts(limit){return locked(async()=>
+      [...(await load()).cuts].sort((a,b)=>b.startedAt.localeCompare(a.startedAt)).slice(0,limit).map(c=>({...c}))
+    )},
+    saveCut(cut){return locked(async()=>{
+      const data=await load()
+      const index=data.cuts.findIndex(c=>c.id===cut.id)
+      if(index>=0&&cut.status==='running'&&data.cuts[index].status!=='running') return {...data.cuts[index]}
+      if(index>=0) data.cuts[index]={...cut}; else data.cuts.push({...cut})
+      await persist(data)
+      return {...cut}
+    })},
   }
 }
 
@@ -465,11 +480,11 @@ export function createJsonStore(file=path.join(process.cwd(),'data','store.json'
     try{
       const raw=await readFile(/* turbopackIgnore: true */ file,'utf8')
       const parsed=JSON.parse(raw) as DataFile
-      cache={products:parsed.products||[],shopProducts:parsed.shopProducts||[],orders:parsed.orders||[],notifications:parsed.notifications||[],profiles:parsed.profiles||[]}
+      cache={products:parsed.products||[],shopProducts:parsed.shopProducts||[],orders:parsed.orders||[],notifications:parsed.notifications||[],profiles:parsed.profiles||[],cuts:parsed.cuts||[]}
     }catch(error){
       const code=(error as NodeJS.ErrnoException).code
       if(code!=='ENOENT') throw error
-      cache={products:sampleProducts(),shopProducts:[],orders:[],notifications:[],profiles:[]}
+      cache={products:sampleProducts(),shopProducts:[],orders:[],notifications:[],profiles:[],cuts:[]}
       await persist(cache)
     }
     return cache
@@ -478,7 +493,7 @@ export function createJsonStore(file=path.join(process.cwd(),'data','store.json'
     cache=data
     await mkdir(/* turbopackIgnore: true */ path.dirname(file),{recursive:true})
     const temp=`${file}.${process.pid}.tmp`
-    await writeFile(/* turbopackIgnore: true */ temp,JSON.stringify({products:data.products,shopProducts:data.shopProducts||[],orders:data.orders,notifications:data.notifications||[],profiles:data.profiles||[]},null,2),'utf8')
+    await writeFile(/* turbopackIgnore: true */ temp,JSON.stringify({products:data.products,shopProducts:data.shopProducts||[],orders:data.orders,notifications:data.notifications||[],profiles:data.profiles||[],cuts:data.cuts||[]},null,2),'utf8')
     await rename(/* turbopackIgnore: true */ temp, /* turbopackIgnore: true */ file)
   }
   return implementation(load,persist)
@@ -560,6 +575,8 @@ export function createResilientStore():ShopStore{
     markNotificationsRead:(recipient,ids)=>resolve().then(s=>s.markNotificationsRead(recipient,ids)),
     getProfile:(id)=>resolve().then(s=>s.getProfile(id)),
     saveProfile:(id,patch)=>resolve().then(s=>s.saveProfile(id,patch)),
+    listCuts:(limit)=>resolve().then(s=>s.listCuts(limit)),
+    saveCut:(cut)=>resolve().then(s=>s.saveCut(cut)),
   }
 }
 

@@ -111,3 +111,26 @@ export interface UserProfile {
   photoUrl:string
   updatedAt?:string
 }
+
+export const CUT_STATUSES = ['running','finished','stopped','failed'] as const
+export type CutStatus = typeof CUT_STATUSES[number]
+/** One pattern sent to the laser cutter. Stays 'running' if the page closed before the cut ended. */
+export interface CutRecord {
+  id:string
+  /** Pattern file name. */
+  name:string
+  widthMm:number
+  heightMm:number
+  /** Length of the laser path, without travel. */
+  lengthMm:number
+  /** mm per minute. */
+  feed:number
+  /** G-code lines in the file, and how many the machine had read. */
+  lines:number
+  linesDone:number
+  status:CutStatus
+  /** Board reason when the cut did not finish, e.g. soft_limit. */
+  reason:string
+  startedAt:string
+  endedAt:string
+}
